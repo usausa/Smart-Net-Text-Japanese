@@ -28,7 +28,11 @@ public static class SjisEncoding
     public static int GetByteCount(char[] chars) => Encoding.GetByteCount(chars);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static int GetByteCount(string s) => Encoding.GetByteCount(s);
+    public static int GetByteCount(string s)
+    {
+        ArgumentNullException.ThrowIfNull(s);
+        return GetByteCount(s.AsSpan());
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static int GetByteCount(char[] chars, int index, int count) => Encoding.GetByteCount(chars, index, count);
@@ -42,8 +46,18 @@ public static class SjisEncoding
     public static unsafe int GetByteCount(char* chars, int count) => Encoding.GetByteCount(chars, count);
 #pragma warning restore IDE0380
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static int GetByteCount(ReadOnlySpan<char> chars) => Encoding.GetByteCount(chars);
+    public static int GetByteCount(ReadOnlySpan<char> chars)
+    {
+        _ = Encoding;
+
+        var count = chars.Length;
+        foreach (var c in chars)
+        {
+            count += SjisData.GetFlags(c) >> 1;
+        }
+
+        return count;
+    }
 
     public static byte[] GetBytes(char[] chars) => Encoding.GetBytes(chars);
 
@@ -99,15 +113,64 @@ public static class SjisEncoding
 
     public static string GetString(byte[] bytes, int index, int count) => Encoding.GetString(bytes, index, count);
 
+    // Check
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool IsEncodable(char c) => (SjisData.GetFlags(c) & SjisData.Encodable) != 0;
+
+    public static bool IsEncodable(ReadOnlySpan<char> chars)
+    {
+        foreach (var c in chars)
+        {
+            if (!IsEncodable(c))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool IsFullWidth(char c) => SjisData.GetFlags(c) == (SjisData.Encodable | SjisData.DoubleByte);
+
+    public static bool IsFullWidth(ReadOnlySpan<char> chars)
+    {
+        foreach (var c in chars)
+        {
+            if (!IsFullWidth(c))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool IsHalfWidth(char c) => SjisData.GetFlags(c) == SjisData.Encodable;
+
+    public static bool IsHalfWidth(ReadOnlySpan<char> chars)
+    {
+        foreach (var c in chars)
+        {
+            if (!IsHalfWidth(c))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     // Calc
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static bool IsSingleByte(char c) => (c <= 128) || ((c >= 0xF8F0) && (c <= 0xF8F3)) || ((c >= 0xFF61) && (c <= 0xFF9F));
+    public static bool IsSingleByte(char c) => (c <= 0x80) || ((SjisData.GetFlags(c) & SjisData.DoubleByte) == 0);
 
     // Fixed bytes
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    [SkipLocalsInit]
     public static byte[] GetFixedBytes(ReadOnlySpan<char> chars, int byteCount, FixedAlignment alignment)
     {
         var bytes = new byte[byteCount];
@@ -116,7 +179,6 @@ public static class SjisEncoding
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    [SkipLocalsInit]
     public static byte[] GetFixedBytes(ReadOnlySpan<char> chars, int byteCount, byte padding)
     {
         var bytes = new byte[byteCount];
@@ -125,7 +187,6 @@ public static class SjisEncoding
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    [SkipLocalsInit]
     public static byte[] GetFixedBytes(ReadOnlySpan<char> chars, int byteCount, FixedAlignment alignment, byte padding)
     {
         var bytes = new byte[byteCount];
@@ -151,16 +212,10 @@ public static class SjisEncoding
 
         var sourceLength = CalcLimitLength(chars, bytes.Length, out var byteCount);
         var offset = CalcOffset(bytes.Length, byteCount, alignment);
-        var actual = Encoding.GetBytes(chars[..sourceLength], bytes.Slice(offset, byteCount));
-        if (actual != byteCount)
-        {
-            var moved = CalcOffset(bytes.Length, actual, alignment);
-            bytes.Slice(offset, actual).CopyTo(bytes[moved..]);
-            offset = moved;
-        }
+        Encoding.GetBytes(chars[..sourceLength], bytes.Slice(offset, byteCount));
 
         bytes[..offset].Fill(padding);
-        bytes[(offset + actual)..].Fill(padding);
+        bytes[(offset + byteCount)..].Fill(padding);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -175,25 +230,33 @@ public static class SjisEncoding
     // Split
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static int CalcLimitLength(ReadOnlySpan<char> chars, int limit) => CalcLimitLength(chars, limit, out _);
+    internal static int CalcLimitLength(ReadOnlySpan<char> chars, int limit) =>
+        chars.Length <= (limit >> 1) ? chars.Length : CalcLimitLength(chars, limit, out _);
 
     private static int CalcLimitLength(ReadOnlySpan<char> chars, int limit, out int byteCount)
     {
         var length = 0;
-        byteCount = 0;
+        var remaining = limit;
         while (length < chars.Length)
         {
             var c = chars[length];
-            var size = IsSingleByte(c) ? 1 : 2;
-            if (byteCount + size > limit)
+            var size = c <= 0x7F ? 1 : 1 + (SjisData.GetFlags(c) >> 1);
+            if (size > remaining)
             {
                 break;
             }
 
-            byteCount += size;
-            length += char.IsHighSurrogate(c) && (length + 1 < chars.Length) && char.IsLowSurrogate(chars[length + 1]) ? 2 : 1;
+            remaining -= size;
+            length++;
         }
 
+        if ((length > 0) && (length < chars.Length) && Char.IsSurrogatePair(chars[length - 1], chars[length]))
+        {
+            length--;
+            remaining++;
+        }
+
+        byteCount = limit - remaining;
         return length;
     }
 
@@ -217,7 +280,7 @@ public static class SjisEncoding
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static SjisSplitEnumerator SplitLimitString(ReadOnlySpan<char> chars, int byteCount) =>
-        new(chars, byteCount);
+        new(chars, byteCount, false);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static SjisSplitEnumerator SplitLimitString(string str, int byteCount) =>
@@ -234,24 +297,51 @@ public static class SjisEncoding
         return SplitLimitString(str.AsSpan(offset), byteCount);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static SjisSplitEnumerator SplitLimitStringStrict(ReadOnlySpan<char> chars, int byteCount) =>
+        new(chars, byteCount, true);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static SjisSplitEnumerator SplitLimitStringStrict(string str, int byteCount) =>
+        SplitLimitStringStrict(str, 0, byteCount);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static SjisSplitEnumerator SplitLimitStringStrict(string str, int offset, int byteCount)
+    {
+        if ((uint)offset > (uint)str.Length)
+        {
+            ThrowOffsetOutOfRange();
+        }
+
+        return SplitLimitStringStrict(str.AsSpan(offset), byteCount);
+    }
+
     // ReSharper disable once NotResolvedInText
     [DoesNotReturn]
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void ThrowOffsetOutOfRange() => throw new ArgumentOutOfRangeException("offset");
+
+    [DoesNotReturn]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static void ThrowByteCountOutOfRange(int byteCount) =>
+        throw new ArgumentOutOfRangeException(nameof(byteCount), byteCount, "The next character does not fit in 'byteCount'.");
 }
 
 public ref struct SjisSplitEnumerator
 {
     private readonly int byteCount;
 
+    private readonly bool strict;
+
     private ReadOnlySpan<char> remaining;
 
     public ReadOnlySpan<char> Current { get; private set; }
 
-    internal SjisSplitEnumerator(ReadOnlySpan<char> chars, int byteCount)
+    internal SjisSplitEnumerator(ReadOnlySpan<char> chars, int byteCount, bool strict)
     {
         remaining = chars;
         this.byteCount = byteCount;
+        this.strict = strict;
         Current = default;
     }
 
@@ -267,6 +357,11 @@ public ref struct SjisSplitEnumerator
         var length = SjisEncoding.CalcLimitLength(remaining, byteCount);
         if (length == 0)
         {
+            if (strict)
+            {
+                SjisEncoding.ThrowByteCountOutOfRange(byteCount);
+            }
+
             return false;
         }
 

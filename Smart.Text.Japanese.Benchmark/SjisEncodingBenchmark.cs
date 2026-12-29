@@ -13,6 +13,9 @@ public class SjisEncodingBenchmark
     private const string Text =
         "ｱAあｲBいｳCうｴDえ0123ｶﾞｷﾞ｡｢｣あいうｦﾝｰ";
 
+    private const string FullWidthText =
+        "株式会社日本テクノロジーあいうえおアイウエオ０１２３ＡＢＣＤ";
+
     private readonly byte[] buffer = new byte[8];
 
     public SjisEncodingBenchmark()
@@ -113,6 +116,59 @@ public class SjisEncodingBenchmark
             {
                 total += segment.Length;
             }
+        }
+
+        return total;
+    }
+
+    // Byte count (table vs Encoding)
+
+    [Benchmark(OperationsPerInvoke = N)]
+    public int ByteCount()
+    {
+        var total = 0;
+        for (var i = 0; i < N; i++)
+        {
+            total += SjisEncoding.GetByteCount(Text);
+        }
+
+        return total;
+    }
+
+    [Benchmark(OperationsPerInvoke = N)]
+    public int ByteCountEncoding()
+    {
+        var encoding = SjisEncoding.Instance;
+        var total = 0;
+        for (var i = 0; i < N; i++)
+        {
+            total += encoding.GetByteCount(Text);
+        }
+
+        return total;
+    }
+
+    // Check
+
+    [Benchmark(OperationsPerInvoke = N)]
+    public int IsEncodable()
+    {
+        var total = 0;
+        for (var i = 0; i < N; i++)
+        {
+            total += SjisEncoding.IsEncodable(Text) ? 1 : 0;
+        }
+
+        return total;
+    }
+
+    [Benchmark(OperationsPerInvoke = N)]
+    public int IsFullWidth()
+    {
+        var total = 0;
+        for (var i = 0; i < N; i++)
+        {
+            total += SjisEncoding.IsFullWidth(FullWidthText) ? 1 : 0;
         }
 
         return total;

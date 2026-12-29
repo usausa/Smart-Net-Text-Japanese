@@ -295,4 +295,52 @@ public sealed class KanaConverterTests
         Assert.Equal("𠮷ア한", KanaConverter.ConvertToWide("𠮷ｱ한"));
         Assert.Equal("ABC~", KanaConverter.Convert("ＡＢＣ￣", KanaOption.RomanToNarrow | KanaOption.AsciiToNarrow));
     }
+
+    // Max length
+
+    [Theory]
+    [InlineData(KanaOption.Wide, 10)]
+    [InlineData(KanaOption.WidthFold, 10)]
+    [InlineData(KanaOption.KatakanaToHiragana, 10)]
+    [InlineData(KanaOption.KatakanaToHankana, 20)]
+    [InlineData(KanaOption.HiraganaToHankana, 20)]
+    [InlineData(KanaOption.Narrow, 20)]
+    [InlineData(KanaOption.Nfkc, 180)]
+    [InlineData(KanaOption.Nfkc | KanaOption.Narrow | KanaOption.HiraganaToHankana, 180)]
+    public void GetMaxLength(KanaOption option, int expected)
+    {
+        Assert.Equal(expected, KanaConverter.GetMaxLength(10, option));
+        Assert.Equal(0, KanaConverter.GetMaxLength(0, option));
+
+        // Every character fits
+        var buffer = new char[KanaConverter.GetMaxLength(1, option)];
+        var source = new char[1];
+        for (var i = 0; i <= Char.MaxValue; i++)
+        {
+            source[0] = (char)i;
+            if (Char.IsSurrogate(source[0]) || (source[0] is (>= '\uFDD0' and <= '\uFDEF') or '\uFFFE' or '\uFFFF'))
+            {
+                continue;
+            }
+
+            var length = KanaConverter.Convert(source, buffer, option);
+            Assert.Equal(KanaConverter.Convert(source, option), new string(buffer, 0, length));
+        }
+    }
+
+    [Fact]
+    public void GetMaxLengthIsReached()
+    {
+        Assert.Equal(KanaConverter.GetMaxLength(1, KanaOption.KatakanaToHankana), KanaConverter.Convert("ガ", KanaOption.KatakanaToHankana).Length);
+        Assert.Equal(KanaConverter.GetMaxLength(1, KanaOption.HiraganaToHankana), KanaConverter.Convert("が", KanaOption.HiraganaToHankana).Length);
+        Assert.Equal(KanaConverter.GetMaxLength(1, KanaOption.Nfkc), KanaConverter.Convert("\uFDFA", KanaOption.Nfkc).Length);
+    }
+
+    [Fact]
+    public void GetMaxLengthRejectsOverflow()
+    {
+        Assert.Throws<OverflowException>(static () => KanaConverter.GetMaxLength(Int32.MaxValue, KanaOption.Narrow));
+        Assert.Throws<OverflowException>(static () => KanaConverter.GetMaxLength(Int32.MaxValue, KanaOption.Nfkc));
+        Assert.Equal(Int32.MaxValue, KanaConverter.GetMaxLength(Int32.MaxValue, KanaOption.Wide));
+    }
 }

@@ -143,7 +143,7 @@ Assert.Equal("(株)A1 ガ", KanaConverter.Convert("㈱Ａ１　ｶﾞ", KanaOpti
 ```
 
 - `Normalize` does nothing with `InvariantGlobalization`, so text that goes to it stays as it is before the other conversions.
-- NFKC can make text longer, so `Convert` with a buffer needs room for the result.
+- NFKC can make text longer, so `Convert` with a buffer needs room for the result: `KanaConverter.GetMaxLength(source.Length, option)`.
 - To use `Normalize` yourself, call it first. Converting first adds a space before a dakuten that does not compose: `゛` becomes a space and U+3099 in NFKC.
 
 ### Combining options
@@ -153,4 +153,23 @@ Each character is converted once, so options do not chain. Use `HankanaToHiragan
 ```csharp
 Assert.Equal("ア", KanaConverter.Convert("ｱ", KanaOption.HankanaToKatakana | KanaOption.KatakanaToHiragana));
 Assert.Equal("あ", KanaConverter.Convert("ｱ", KanaOption.HankanaToHiragana | KanaOption.KatakanaToHiragana));
+```
+
+### Check
+
+```csharp
+// CP932 (Shift_JIS)
+Assert.True(SjisEncoding.IsEncodable("漢字ABCｱ"));
+Assert.False(SjisEncoding.IsEncodable("😀"));
+Assert.True(SjisEncoding.IsFullWidth("漢字カナ"));
+Assert.True(SjisEncoding.IsHalfWidth("ABCｱ"));
+
+// Kana
+Assert.True(KanaCharacter.IsKatakana("スミス"));
+Assert.True(KanaCharacter.IsHiragana("すみす"));
+Assert.True(KanaCharacter.ContainsHalfWidthKana("ｽﾐｽさん"));
+
+// Kana with ヷヸヹヺ, ・ and iteration marks
+Assert.True(KanaCharacter.IsKatakana("ジョン・スミス", extended: true));
+Assert.True(KanaCharacter.IsHiragana("いすゞ", extended: true));
 ```

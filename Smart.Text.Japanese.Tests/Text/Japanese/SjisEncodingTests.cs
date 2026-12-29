@@ -1,7 +1,137 @@
 namespace Smart.Text.Japanese;
 
+using System.Text;
+
 public sealed class SjisEncodingTests
 {
+    private static readonly string[] Parts = ["A", "\u0000", "ｱ", "あ", "漢", "\uE000", "頰", "©", "¥", "\u3094", "«", "\uD83D", "\uDE00", "\uD83D\uDE00", "\uD842\uDFB7", "\uFFFF"];
+
+    // Byte count
+
+    [Fact]
+    public void GetByteCountMatchesEncodingForEveryCharacter()
+    {
+        var chars = new char[1];
+        for (var i = 0; i <= Char.MaxValue; i++)
+        {
+            chars[0] = (char)i;
+            var expected = SjisEncoding.Instance.GetByteCount(chars);
+
+            Assert.True(expected == SjisEncoding.GetByteCount(chars.AsSpan()), $"U+{i:X4}");
+            Assert.True(expected == SjisEncoding.GetByteCount(new string(chars)), $"U+{i:X4}");
+        }
+    }
+
+    [Fact]
+    public void GetByteCountRejectsNull()
+    {
+        var expected = Assert.Throws<ArgumentNullException>(static () => SjisEncoding.Instance.GetByteCount((string)null!));
+        var actual = Assert.Throws<ArgumentNullException>(static () => SjisEncoding.GetByteCount((string)null!));
+        Assert.Equal(expected.ParamName, actual.ParamName);
+    }
+
+    // Check
+
+    [Fact]
+    public void CheckMatchesEncodingForEveryCharacter()
+    {
+        var strict = CreateStrictEncoding();
+        var chars = new char[1];
+        for (var i = 0; i <= Char.MaxValue; i++)
+        {
+            chars[0] = (char)i;
+            var count = strict.GetByteCount(chars);
+
+            Assert.True((count != 0) == SjisEncoding.IsEncodable(chars[0]), $"U+{i:X4}");
+            Assert.True((count == 2) == SjisEncoding.IsFullWidth(chars[0]), $"U+{i:X4}");
+            Assert.True((count == 1) == SjisEncoding.IsHalfWidth(chars[0]), $"U+{i:X4}");
+            Assert.True((count != 0) == SjisEncoding.IsEncodable(chars), $"U+{i:X4}");
+            Assert.True((count == 2) == SjisEncoding.IsFullWidth(chars), $"U+{i:X4}");
+            Assert.True((count == 1) == SjisEncoding.IsHalfWidth(chars), $"U+{i:X4}");
+        }
+    }
+
+    [Fact]
+    public void CheckMatchesEncodingForMixedText()
+    {
+        var parts = Parts;
+        var strict = CreateStrictEncoding();
+        var size = parts.Length;
+        for (var i = 0; i < size * size * size * size; i++)
+        {
+            var text = parts[i % size] + parts[(i / size) % size] + parts[(i / (size * size)) % size] + parts[i / (size * size * size)];
+            var counts = text.Select(c => strict.GetByteCount([c])).ToArray();
+
+            Assert.Equal(SjisEncoding.Instance.GetByteCount(text), SjisEncoding.GetByteCount(text));
+            Assert.Equal(Array.TrueForAll(counts, static x => x != 0), SjisEncoding.IsEncodable(text));
+            Assert.Equal(Array.TrueForAll(counts, static x => x == 2), SjisEncoding.IsFullWidth(text));
+            Assert.Equal(Array.TrueForAll(counts, static x => x == 1), SjisEncoding.IsHalfWidth(text));
+        }
+    }
+
+    [Theory]
+    [InlineData("", 0, true, true, true)]
+    [InlineData("Aｱ", 2, true, false, true)]
+    [InlineData("あア漢", 6, true, true, false)]
+    [InlineData("Aあ", 3, true, false, false)]
+    [InlineData("頰", 1, false, false, false)]
+    [InlineData("©", 1, false, false, false)]
+    [InlineData("¥", 1, false, false, false)]
+    [InlineData("\u3094", 2, false, false, false)]
+    [InlineData("«»", 4, false, false, false)]
+    [InlineData("😀", 2, false, false, false)]
+    [InlineData("あ頰", 3, false, false, false)]
+    [InlineData("\uE000\uE757", 4, true, true, false)]
+    [InlineData("\u0000\u007F", 2, true, false, true)]
+    public void CheckText(string text, int byteCount, bool encodable, bool fullWidth, bool halfWidth)
+    {
+        Assert.Equal(byteCount, SjisEncoding.GetByteCount(text));
+        Assert.Equal(encodable, SjisEncoding.IsEncodable(text));
+        Assert.Equal(fullWidth, SjisEncoding.IsFullWidth(text));
+        Assert.Equal(halfWidth, SjisEncoding.IsHalfWidth(text));
+    }
+
+    [Fact]
+    public void CheckUnpairedSurrogate()
+    {
+        foreach (var text in new[] { "\uD83D", "\uDE00\uD83D" })
+        {
+            Assert.Equal(text.Length, SjisEncoding.GetByteCount(text));
+            Assert.False(SjisEncoding.IsEncodable(text));
+            Assert.False(SjisEncoding.IsFullWidth(text));
+            Assert.False(SjisEncoding.IsHalfWidth(text));
+        }
+    }
+
+    [Fact]
+    public void CheckSlicedSurrogatePair()
+    {
+        var text = "あ😀あ".AsSpan();
+
+        Assert.Equal(3, SjisEncoding.GetByteCount(text[..2]));
+        Assert.False(SjisEncoding.IsEncodable(text[..2]));
+        Assert.Equal(3, SjisEncoding.GetByteCount(text[2..]));
+        Assert.False(SjisEncoding.IsEncodable(text[2..]));
+        Assert.True(SjisEncoding.IsFullWidth(text[3..]));
+    }
+
+    [Fact]
+    public void CheckNullAsEmpty()
+    {
+        string? text = null;
+
+        Assert.True(SjisEncoding.IsEncodable(text));
+        Assert.True(SjisEncoding.IsFullWidth(text));
+        Assert.True(SjisEncoding.IsHalfWidth(text));
+    }
+
+    private static Encoding CreateStrictEncoding()
+    {
+        var encoding = (Encoding)SjisEncoding.Instance.Clone();
+        encoding.EncoderFallback = new EncoderReplacementFallback(string.Empty);
+        return encoding;
+    }
+
     // Calc
 
     [Fact]
@@ -15,9 +145,9 @@ public sealed class SjisEncodingTests
         Assert.True(SjisEncoding.IsSingleByte('ｱ'));
         Assert.True(SjisEncoding.IsSingleByte('ﾟ'));
 
-        // Just outside the half-width kana range is not single byte
-        Assert.False(SjisEncoding.IsSingleByte('｠'));
-        Assert.False(SjisEncoding.IsSingleByte('ﾠ'));
+        // Just outside the half-width kana range becomes a single '?'
+        Assert.True(SjisEncoding.IsSingleByte('｠'));
+        Assert.True(SjisEncoding.IsSingleByte('ﾠ'));
 
         // Full-width is not single byte
         Assert.False(SjisEncoding.IsSingleByte('あ'));
@@ -26,6 +156,16 @@ public sealed class SjisEncodingTests
         Assert.Equal(1, SjisEncoding.GetByteCount("ｱ"));
         Assert.Equal(2, SjisEncoding.GetByteCount("あ"));
         Assert.Equal(2, SjisEncoding.GetByteCount("ｶﾞ"));
+    }
+
+    [Fact]
+    public void IsSingleByteMatchesByteCountForEveryCharacter()
+    {
+        for (var i = 0; i <= Char.MaxValue; i++)
+        {
+            var c = (char)i;
+            Assert.True((SjisEncoding.Instance.GetByteCount([c]) == 1) == SjisEncoding.IsSingleByte(c), $"U+{i:X4}");
+        }
     }
 
     // Fixed bytes
@@ -147,7 +287,45 @@ public sealed class SjisEncodingTests
         Assert.Equal(SjisEncoding.GetBytes("??a     "), SjisEncoding.GetFixedBytes("𠮷a", 8, FixedAlignment.Left));
     }
 
+    [Fact]
+    public void GetFixedBytesCountsUnencodableCharacters()
+    {
+        Assert.Equal(SjisEncoding.GetBytes("髙島屋?A"), SjisEncoding.GetFixedBytes("髙島屋頰A", 8, FixedAlignment.Left));
+        Assert.Equal(SjisEncoding.GetBytes("?A"), SjisEncoding.GetFixedBytes("頰AB", 2, FixedAlignment.Right));
+    }
+
     // Split
+
+    [Fact]
+    public void LimitMatchesEncodingForMixedText()
+    {
+        var size = Parts.Length;
+        for (var i = 0; i < size * size * size; i++)
+        {
+            var text = Parts[i % size] + Parts[(i / size) % size] + Parts[i / (size * size)];
+            for (var limit = 0; limit <= 7; limit++)
+            {
+                var length = text.Length;
+                while ((SjisEncoding.Instance.GetByteCount(text[..length]) > limit) || IsInsidePair(text, length))
+                {
+                    length--;
+                }
+
+                Assert.Equal(text[..length], SjisEncoding.GetLimitString(text, limit));
+
+                var bytes = SjisEncoding.Instance.GetBytes(text[..length]);
+                var padding = limit - bytes.Length;
+                Assert.Equal([.. bytes, .. Spaces(padding)], SjisEncoding.GetFixedBytes(text, limit, FixedAlignment.Left));
+                Assert.Equal([.. Spaces(padding), .. bytes], SjisEncoding.GetFixedBytes(text, limit, FixedAlignment.Right));
+                Assert.Equal([.. Spaces(padding / 2), .. bytes, .. Spaces(padding - (padding / 2))], SjisEncoding.GetFixedBytes(text, limit, FixedAlignment.Center));
+            }
+        }
+    }
+
+    private static bool IsInsidePair(string text, int length) =>
+        (length > 0) && (length < text.Length) && Char.IsSurrogatePair(text, length - 1);
+
+    private static IEnumerable<byte> Spaces(int count) => Enumerable.Repeat((byte)' ', count);
 
     [Fact]
     public void GetLimitString()
@@ -193,6 +371,37 @@ public sealed class SjisEncodingTests
         }
 
         Assert.Equal(["A"], parts);
+    }
+
+    [Fact]
+    public void SplitLimitStringStrictThrowsAtACharacterThatDoesNotFit()
+    {
+        var parts = new List<string>();
+        var exception = Assert.Throws<ArgumentOutOfRangeException>(() =>
+        {
+            foreach (var part in SjisEncoding.SplitLimitStringStrict("Aあい", 1))
+            {
+                parts.Add(part.ToString());
+            }
+        });
+
+        Assert.Equal("byteCount", exception.ParamName);
+        Assert.Equal(["A"], parts);
+
+        Assert.Throws<ArgumentOutOfRangeException>(static () => Join(SjisEncoding.SplitLimitStringStrict("あ".AsSpan(), 1)));
+        Assert.Throws<ArgumentOutOfRangeException>(static () => Join(SjisEncoding.SplitLimitStringStrict("Aあ", 1, 1)));
+        Assert.Throws<ArgumentOutOfRangeException>(static () => Join(SjisEncoding.SplitLimitStringStrict("A", 0)));
+
+        Assert.Equal(string.Empty, Join(SjisEncoding.SplitLimitString("あ".AsSpan(), 1)));
+        Assert.Equal(string.Empty, Join(SjisEncoding.SplitLimitString("Aあ", 1, 1)));
+
+        Assert.Equal("ｱA|あ", Join(SjisEncoding.SplitLimitStringStrict("ｱAあ", 2)));
+        Assert.Equal("A|あ", Join(SjisEncoding.SplitLimitStringStrict("ｱAあ", 1, 2)));
+        Assert.Equal("offset", Assert.Throws<ArgumentOutOfRangeException>(static () => Join(SjisEncoding.SplitLimitStringStrict("ｱAあ", 4, 2))).ParamName);
+
+        // Nothing is lost
+        Assert.Equal("A|B|C", Join(SjisEncoding.SplitLimitStringStrict("ABC", 1)));
+        Assert.Equal(string.Empty, Join(SjisEncoding.SplitLimitStringStrict(string.Empty, 0)));
     }
 
     [Fact]

@@ -8,6 +8,8 @@ using System.Text;
 public static class KanaConverter
 {
     private const int StackAllocThreshold = 2048;
+    private const int MaxHankanaExpansion = 2;
+    private const int MaxNfkcExpansion = 18;
 
     // To KanaNarrow
 
@@ -71,6 +73,16 @@ public static class KanaConverter
         return HasFlag(option, KanaOption.Nfkc)
             ? ConvertNfkc(source, buffer, option & ~KanaOption.Nfkc)
             : ConvertInternal(source, buffer, option);
+    }
+
+    public static int GetMaxLength(int length, KanaOption option)
+    {
+        if (HasFlag(option, KanaOption.Nfkc))
+        {
+            return checked(length * MaxNfkcExpansion);
+        }
+
+        return (option & (KanaOption.KatakanaToHankana | KanaOption.HiraganaToHankana)) != 0 ? checked(length * MaxHankanaExpansion) : length;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
